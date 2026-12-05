@@ -1,15 +1,15 @@
 {
  "vegetacio": {
-  "mes": "octubre de 2026",
+  "mes": "novembre de 2026",
   "any": 2026,
-  "numMes": 10,
+  "numMes": 11,
   "referencia": "2019-2025",
-  "ndvi": 0.548,
-  "ndviRef": 0.543,
-  "variacio": 0.8,
-  "bosc": -2.4,
-  "mesSec": 14.4,
-  "mesVerd": 18.5,
+  "ndvi": 0.586,
+  "ndviRef": 0.554,
+  "variacio": 5.8,
+  "bosc": -1.5,
+  "mesSec": 9.4,
+  "mesVerd": 20.4,
   "senseImatge": 0.0,
   "caixa": [
    [
@@ -22,17 +22,17 @@
    ]
   ],
   "imatge": "anomalia.jpg",
-  "generat": "2026-11-07T07:14:34+00:00"
+  "generat": "2026-12-05T17:49:02+00:00"
  },
  "canvis": {
-  "mes": "octubre de 2026",
-  "abans": "octubre de 2025",
+  "mes": "novembre de 2026",
+  "abans": "novembre de 2025",
   "any": 2026,
-  "numMes": 10,
-  "ndvi": 0.548,
-  "ndviAbans": 0.565,
-  "mesSec": 14.6,
-  "mesVerd": 13.7,
+  "numMes": 11,
+  "ndvi": 0.586,
+  "ndviAbans": 0.576,
+  "mesSec": 12.6,
+  "mesVerd": 18.6,
   "minHa": 0.5,
   "caixa": [
    [
@@ -51,9 +51,9 @@
   },
   "taques": [
    {
-    "ha": 1753.9,
-    "lat": 41.89107,
-    "lon": 3.02705,
+    "ha": 1689.1,
+    "lat": 41.89081,
+    "lon": 3.02723,
     "tipus": "sòl nu o construcció",
     "imatges": [
      "zona1-abans.png",
@@ -61,61 +61,61 @@
     ]
    },
    {
-    "ha": 49.4,
-    "lat": 41.86169,
-    "lon": 3.05551,
-    "tipus": "sòl nu o construcció",
+    "ha": 38.9,
+    "lat": 41.96707,
+    "lon": 3.05402,
+    "tipus": "pèrdua de vegetació",
     "imatges": [
      "zona2-abans.png",
      "zona2-ara.png"
     ]
    },
    {
-    "ha": 21.0,
-    "lat": 41.89671,
-    "lon": 2.99982,
-    "tipus": "pèrdua de vegetació",
+    "ha": 34.2,
+    "lat": 41.86168,
+    "lon": 3.05558,
+    "tipus": "sòl nu o construcció",
     "imatges": [
      "zona3-abans.png",
      "zona3-ara.png"
     ]
    },
    {
-    "ha": 14.1,
-    "lat": 42.03694,
-    "lon": 3.05416,
+    "ha": 23.0,
+    "lat": 41.92917,
+    "lon": 3.02049,
     "tipus": "sòl nu o construcció",
     "imatges": []
    },
    {
-    "ha": 11.5,
-    "lat": 41.81709,
-    "lon": 2.98606,
+    "ha": 20.3,
+    "lat": 41.94986,
+    "lon": 3.07986,
     "tipus": "sòl nu o construcció",
     "imatges": []
    },
    {
-    "ha": 10.0,
-    "lat": 41.8166,
-    "lon": 2.87761,
-    "tipus": "sòl nu o construcció",
-    "imatges": []
-   },
-   {
-    "ha": 9.9,
-    "lat": 41.84534,
-    "lon": 2.92706,
+    "ha": 20.0,
+    "lat": 41.89673,
+    "lon": 2.99984,
     "tipus": "pèrdua de vegetació",
     "imatges": []
    },
    {
-    "ha": 7.6,
-    "lat": 41.98231,
-    "lon": 3.1328,
+    "ha": 18.5,
+    "lat": 41.98151,
+    "lon": 2.98001,
+    "tipus": "pèrdua de vegetació",
+    "imatges": []
+   },
+   {
+    "ha": 17.9,
+    "lat": 41.96895,
+    "lon": 3.08682,
     "tipus": "sòl nu o construcció",
     "imatges": []
    }
   ],
-  "generat": "2026-11-07T07:12:18+00:00"
+  "generat": "2026-12-05T17:50:12+00:00"
  }
 }
