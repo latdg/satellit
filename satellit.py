@@ -66,6 +66,14 @@ CANDIDATS_MAX = 5            # imatges que es proven per banda
 RESOLUCIO = 10               # metres per píxel
 DIST_FOCUS_M = 1500          # una taca de crema es compta si toca a menys d'aquesta distància d'un focus
 
+# 21.12.2026: la superfície de l'incendi és la del perímetre d'EFFIS (la mateixa que
+# donen les autoritats). El quadrat de Sentinel-2 s'amplia perquè hi càpiga sencer.
+URL_EFFIS = "https://maps.effis.emergency.copernicus.eu/effis"
+EFFIS_DIES = 7               # marge de dates entre l'incendi i el perímetre d'EFFIS
+EFFIS_DIST_KM = 1            # un perímetre que no conté el punt es pren si és a menys d'això
+EFFIS_ESPERA_DIES = 5        # dies que s'espera que EFFIS publiqui el perímetre
+RADI_MAX_KM = 12             # 24 × 24 km a 10 m/píxel (2.400 píxels per costat)
+
 # Llindars de l'índex de crema (dNBR), segons l'escala de l'USGS.
 LLINDAR_LLEU = 0.10
 LLINDAR_MODERADA = 0.27
@@ -246,7 +254,87 @@ def millor_imatge(caixa_utm, caixa_geo, costat, des_de, fins_a, ordre):
 # -----------------------------------------------------------------------------
 # CÀLCUL DE LA CREMA
 # -----------------------------------------------------------------------------
-def calcular_crema(nbr_abans, valid_abans, nbr_despres, valid_despres, focus_px):
+def dins_anell(lat, lon, anell):
+    """Si el punt és dins de l'anell [(lat, lon), ...] (raig horitzontal)."""
+    dins, n = False, len(anell)
+    for i in range(n):
+        (y1, x1), (y2, x2) = anell[i], anell[(i + 1) % n]
+        if (y1 > lat) != (y2 > lat) and lon < (x2 - x1) * (lat - y1) / ((y2 - y1) or 1e-12) + x1:
+            dins = not dins
+    return dins
+
+
+def dist_km(lat1, lon1, lat2, lon2):
+    dy = (lat2 - lat1) * 111.32
+    dx = (lon2 - lon1) * 111.32 * math.cos(math.radians((lat1 + lat2) / 2))
+    return math.hypot(dx, dy)
+
+
+def effis_perimetre(lat, lon, dia):
+    """Perímetre cremat d'EFFIS (MODIS) d'aquest incendi: el que conté el punt o, si no
+    n'hi ha cap, el més proper a menys d'EFFIS_DIST_KM, amb data a ±EFFIS_DIES dies.
+    Retorna {"ha", "id", "data", "municipi", "anells"} o None."""
+    d = 0.3
+    url = ("%s?service=WFS&version=1.1.0&request=GetFeature&typeName=ms:modis.ba.poly"
+           "&bbox=%.4f,%.4f,%.4f,%.4f&maxFeatures=500" % (URL_EFFIS, lon - d, lat - d, lon + d, lat + d))
+    try:
+        r = requests.get(url, timeout=90, headers={"User-Agent": "LaTdG-satellit"})
+        r.raise_for_status()
+        xml = r.text
+    except Exception as e:
+        log(" EFFIS: no s'ha pogut consultar:", e)
+        return None
+    valor = lambda frag, k: (re.search(r"<ms:%s>(.*?)</ms:%s>" % (k, k), frag, re.S) or [None, None])[1]
+    d_inc = date.fromisoformat(dia)
+    millor, millor_clau = None, None
+    for frag in re.findall(r"<gml:featureMember>(.*?)</gml:featureMember>", xml, re.S):
+        try:
+            data = date.fromisoformat((valor(frag, "FIREDATE") or "")[:10])
+            ha = float(valor(frag, "AREA_HA") or 0)
+        except ValueError:
+            continue
+        if abs((data - d_inc).days) > EFFIS_DIES or ha <= 0:
+            continue
+        anells = []
+        for pl in re.findall(r"<gml:posList[^>]*>(.*?)</gml:posList>", frag, re.S):
+            nums = [float(x) for x in pl.split()]
+            anells.append([(nums[i], nums[i + 1]) for i in range(0, len(nums) - 1, 2)])   # GML: lat lon
+        if not anells:
+            continue
+        dins = any(dins_anell(lat, lon, a) for a in anells)
+        dist = 0.0 if dins else min(dist_km(lat, lon, p[0], p[1]) for a in anells for p in a)
+        if not dins and dist > EFFIS_DIST_KM:
+            continue
+        clau = (0 if dins else 1, dist, -ha)
+        if millor_clau is None or clau < millor_clau:
+            millor_clau = clau
+            millor = {"ha": ha, "id": valor(frag, "id"), "data": data.isoformat(),
+                      "municipi": html_net(valor(frag, "COMMUNE") or ""), "anells": anells}
+    if millor:
+        log(" EFFIS: perímetre %s de %.0f ha (%s, %s)" % (millor["id"], millor["ha"], millor["data"], millor["municipi"]))
+    else:
+        log(" EFFIS: encara no hi ha cap perímetre d'aquest incendi.")
+    return millor
+
+
+def html_net(t):
+    import html
+    return html.unescape(t).strip()
+
+
+def mascara_anells(anells, caixa_utm, costat):
+    """Els anells d'EFFIS dibuixats sobre la graella de la imatge (True a dins)."""
+    from PIL import Image, ImageDraw
+    img = Image.new("1", (costat, costat), 0)
+    dib = ImageDraw.Draw(img)
+    for a in anells:
+        px = [pixel_de(p[0], p[1], caixa_utm, costat) for p in a]
+        if len(px) >= 3:
+            dib.polygon([(c, f) for (f, c) in px], fill=1)
+    return np.array(img, dtype=bool)
+
+
+def calcular_crema(nbr_abans, valid_abans, nbr_despres, valid_despres, focus_px, mascara=None):
     from scipy import ndimage
     valid = valid_abans & valid_despres
     dnbr = np.where(valid, nbr_abans - nbr_despres, 0.0)
@@ -259,6 +347,8 @@ def calcular_crema(nbr_abans, valid_abans, nbr_despres, valid_despres, focus_px)
     prop_focus = np.zeros(dnbr.shape, bool)
     for (f, c) in focus_px:
         prop_focus |= (files - f) ** 2 + (cols - c) ** 2 <= radi_px ** 2
+    if mascara is not None:
+        prop_focus |= mascara      # 21.12.2026: tot el que toca el perímetre d'EFFIS també compta
     bones = set(np.unique(etiquetes[prop_focus & afectat]).tolist()) - {0}
     crema = np.isin(etiquetes, list(bones)) if bones else np.zeros(dnbr.shape, bool)
 
@@ -280,7 +370,7 @@ def calcular_crema(nbr_abans, valid_abans, nbr_despres, valid_despres, focus_px)
     }
 
 
-def imatge_rgb(caixa_utm, costat, dia, crema=None, focus_px=None):
+def imatge_rgb(caixa_utm, costat, dia, crema=None, focus_px=None, anells=None):
     from PIL import Image, ImageDraw
     img = Image.open(io.BytesIO(demanar(caixa_utm, costat, dia, EVAL_RGB, "image/png"))).convert("RGB")
     if crema is not None:
@@ -289,6 +379,12 @@ def imatge_rgb(caixa_utm, costat, dia, crema=None, focus_px=None):
         capa[crema["moderada"]] = (255, 120, 0, 150)
         capa[crema["alta"]] = (220, 0, 0, 180)
         img = Image.alpha_composite(img.convert("RGBA"), Image.fromarray(capa, "RGBA")).convert("RGB")
+    if anells:
+        d = ImageDraw.Draw(img)
+        for a in anells:
+            px = [(c, f) for (f, c) in (pixel_de(p[0], p[1], caixa_utm, costat) for p in a)]
+            if len(px) >= 2:
+                d.line(px + [px[0]], fill=(255, 255, 255), width=max(3, costat // 400))
     if focus_px:
         d = ImageDraw.Draw(img)
         for (f, c) in focus_px:
@@ -315,10 +411,27 @@ def processar_incendi(inc):
     punts = inc.get("punts") or [[lat, lon]]
     log("Incendi:", nom, lat, lon, dia, "radi", radi, "km")
 
-    caixa_utm, caixa_geo, costat = zona(lat, lon, radi)
+    # 21.12.2026: el perímetre d'EFFIS dona la superfície de tot l'incendi; el quadrat
+    # es centra en el perímetre i s'amplia fins que hi cap sencer (amb 1 km de marge).
+    effis = effis_perimetre(lat, lon, dia)
+    avui = datetime.now(timezone.utc).date()
+    if not effis and (avui - date.fromisoformat(dia)).days < EFFIS_ESPERA_DIES:
+        log(" S'espera que EFFIS publiqui el perímetre.")
+        return False
+    lat_c, lon_c = lat, lon
+    if effis:
+        tots = [p for a in effis["anells"] for p in a]
+        la0, la1 = min(p[0] for p in tots), max(p[0] for p in tots)
+        lo0, lo1 = min(p[1] for p in tots), max(p[1] for p in tots)
+        lat_c, lon_c = (la0 + la1) / 2, (lo0 + lo1) / 2
+        cal = max(dist_km(lat_c, lon_c, la1, lon_c), dist_km(lat_c, lon_c, lat_c, lo1)) + 1.0
+        radi = max(radi, min(RADI_MAX_KM, math.ceil(cal * 2) / 2))
+        log(" Quadrat centrat en el perímetre d'EFFIS, radi", radi, "km")
+
+    caixa_utm, caixa_geo, costat = zona(lat_c, lon_c, radi)
+    mascara = mascara_anells(effis["anells"], caixa_utm, costat) if effis else None
     focus_px = [pixel_de(p[0], p[1], caixa_utm, costat) for p in punts]
     d_incendi = date.fromisoformat(dia)
-    avui = datetime.now(timezone.utc).date()
 
     log(" Imatge d'abans:")
     abans = millor_imatge(caixa_utm, caixa_geo, costat,
@@ -344,21 +457,30 @@ def processar_incendi(inc):
         log(" Encara no hi ha cap imatge neta de després.")
         return False
 
-    crema = calcular_crema(abans[1], abans[2], despres[1], despres[2], focus_px)
+    crema = calcular_crema(abans[1], abans[2], despres[1], despres[2], focus_px, mascara)
     total = crema["ha_moderada"] + crema["ha_alta"]
     log(" Crema: lleu %.1f ha · moderada %.1f ha · alta %.1f ha" % (crema["ha_lleu"], crema["ha_moderada"], crema["ha_alta"]))
 
     img_abans = imatge_rgb(caixa_utm, costat, abans[0], focus_px=focus_px)
-    img_despres = imatge_rgb(caixa_utm, costat, despres[0], crema=crema, focus_px=focus_px)
+    img_despres = imatge_rgb(caixa_utm, costat, despres[0], crema=crema, focus_px=focus_px,
+                             anells=effis["anells"] if effis else None)
 
-    if total + crema["ha_lleu"] < 1:
+    cap_effis = ""
+    if effis:
+        cap_effis = ("🔥 Superfície cremada: " + ("{:,}".format(round(effis["ha"])).replace(",", ".")) + " ha\n"
+                     "   (perímetre d'EFFIS, Copernicus, de l'incendi sencer; és la xifra comparable amb la de les autoritats"
+                     + (". EFFIS l'assigna a " + effis["municipi"] if effis["municipi"] else "") + ")\n\n")
+    if effis and total + crema["ha_lleu"] < 1:
+        conclusio = cap_effis + "Sentinel-2 no hi aprecia gravetat clara (núvols, o la imatge de després és massa tardana)."
+    elif total + crema["ha_lleu"] < 1:
         conclusio = ("No s'aprecia cap superfície cremada clara a la zona. Pot ser un foc molt petit, "
                      "sota els arbres, una crema agrícola o una detecció falsa.")
     else:
         illes = max(0.0, crema["ha_perimetre"] - total - crema["ha_lleu"])
-        conclusio = ("🔥 Superfície dins del perímetre de l'incendi: " + num(crema["ha_perimetre"]) + " ha\n"
-                     "   (comparable amb les xifres oficials, que inclouen les illes sense cremar)\n\n"
-                     "Dins del perímetre:\n"
+        conclusio = (cap_effis + ("Gravetat segons Sentinel-2:\n" if effis else
+                     "🔥 Superfície dins del perímetre de l'incendi: " + num(crema["ha_perimetre"]) + " ha\n"
+                     "   (estimació de Sentinel-2: EFFIS no n'ha publicat el perímetre)\n\n"
+                     "Dins del perímetre:\n") +
                      "   🔴 gravetat alta: " + num(crema["ha_alta"]) + " ha\n"
                      "   🟠 gravetat moderada: " + num(crema["ha_moderada"]) + " ha\n"
                      "   🟡 afectació lleu: " + num(crema["ha_lleu"]) + " ha\n"
@@ -366,16 +488,17 @@ def processar_incendi(inc):
                      "   ➡️ cremada de manera clara (alta + moderada): " + num(total) + " ha")
         if crema["ha_sense_dades"] >= 1:
             conclusio += "\n☁️ " + num(crema["ha_sense_dades"]) + " ha del perímetre tapades per núvols en alguna de les imatges: la xifra real pot ser més alta."
-        if crema["vora"]:
+        if crema["vora"] and not effis:
             conclusio += "\n⚠️ La zona cremada arriba a la vora del quadrat analitzat: torna-ho a llançar amb un radi més gran."
 
     resum = ("🛰️ ZONA CREMADA — " + nom + "\n\n" + conclusio + "\n\n"
              "📷 Imatges de Sentinel-2: abans, " + data_text(abans[0]) + " · després, " + data_text(despres[0]) + "\n"
              "📍 Zona analitzada: " + num(2 * radi) + " × " + num(2 * radi) + " km al voltant de "
-             "https://www.google.com/maps?q=%.5f,%.5f\n" % (lat, lon) +
+             "https://www.google.com/maps?q=%.5f,%.5f\n" % (lat_c, lon_c) +
+             ("⚪ Línia blanca: perímetre d'EFFIS.\n" if effis else "") +
              "ℹ️ Estimació automàtica (índex de crema dNBR): cal contrastar-la. Els camps segats o llaurats entre "
-             "les dues dates també poden sortir com a «cremats».\n"
-             "🔎 Contrast oficial (incendis de més de 30 ha): https://forest-fire.emergency.copernicus.eu/apps/effis_current_situation/\n"
+             "les dues dates també poden sortir com a «cremats».\n" +
+             ("" if effis else "🔎 Contrast oficial (incendis de més de 30 ha): https://forest-fire.emergency.copernicus.eu/apps/effis_current_situation/\n") +
              "🗺️ Explorar les imatges: https://browser.dataspace.copernicus.eu/?zoom=13&lat=%.5f&lng=%.5f" % (lat, lon))
 
     media = [{"type": "photo", "media": "attach://abans", "caption": "Abans · " + data_text(abans[0])},
