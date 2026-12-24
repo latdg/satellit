@@ -594,7 +594,7 @@ def calcular_inundacio(ref_db, ref_valid, post_db, post_valid):
 
 
 # 24.12.2026: l'aigua que veu el radar es compara amb les zones inundables previstes per
-# l'ACA (3r cicle) al Daró i al Baix Ter. Les capes són les del mapa de La TdG
+# l'ACA (3r cicle) als trams de risc del Baix Empordà. Les capes són les del mapa de La TdG
 # ampliada (latdg/tauler, inundacio/). Si no es poden baixar, l'informe surt com sempre.
 URL_TAULER = "https://latdg.github.io/tauler/"
 
@@ -641,7 +641,7 @@ def linies_previstes(mascara, zones):
     if total < 1:
         return []
     z500 = zones["10"] | zones["100"] | zones["500"]
-    linies = ["", "🗺️ Comparació amb les zones inundables de l'ACA (el Daró, de la Bisbal al Ter, i el Baix Ter):",
+    linies = ["", "🗺️ Comparació amb les zones inundables de l'ACA (trams de risc del Baix Empordà):",
               "   • aigua dins de l'àmbit del mapa: " + num(total) + " ha"]
     for t in ("10", "100", "500"):
         d = ha(aigua & zones[t])
