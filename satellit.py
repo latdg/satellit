@@ -594,7 +594,7 @@ def calcular_inundacio(ref_db, ref_valid, post_db, post_valid):
 
 
 # 24.12.2026: l'aigua que veu el radar es compara amb les zones inundables previstes per
-# l'ACA (3r cicle) al Daró de la Bisbal al Ter. Les capes són les del mapa de La TdG
+# l'ACA (3r cicle) al Daró i al Baix Ter. Les capes són les del mapa de La TdG
 # ampliada (latdg/tauler, inundacio/). Si no es poden baixar, l'informe surt com sempre.
 URL_TAULER = "https://latdg.github.io/tauler/"
 
@@ -623,9 +623,10 @@ def zones_previstes(caixa_utm, costat):
             col = np.floor((X - x0) / (x1 - x0) * ample).astype(int)
             fila = np.floor((y1 - Y) / (y1 - y0) * alt).astype(int)
             dins = (fila >= 0) & (fila < alt) & (col >= 0) & (col < ample)
-            zona = np.zeros(dins.shape, bool)
-            zona[dins] = capa[fila[dins], col[dins]] > 0
-            res["dins"], res[t] = dins, zona
+            # Als PNG: 0, fora dels mapes de l'ACA; 1-3, fondària; 4, cobert però sense inundar.
+            valor = np.zeros(dins.shape, np.uint8)
+            valor[dins] = capa[fila[dins], col[dins]]
+            res["dins"], res[t] = valor > 0, (valor >= 1) & (valor <= 3)
         return res
     except Exception as e:
         log(" Zones previstes de l'ACA: no s'han pogut llegir:", e)
@@ -640,7 +641,7 @@ def linies_previstes(mascara, zones):
     if total < 1:
         return []
     z500 = zones["10"] | zones["100"] | zones["500"]
-    linies = ["", "🗺️ Comparació amb les zones inundables de l'ACA (el Daró de la Bisbal al Ter i part del Baix Ter):",
+    linies = ["", "🗺️ Comparació amb les zones inundables de l'ACA (el Daró, de la Bisbal al Ter, i el Baix Ter):",
               "   • aigua dins de l'àmbit del mapa: " + num(total) + " ha"]
     for t in ("10", "100", "500"):
         d = ha(aigua & zones[t])
