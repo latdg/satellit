@@ -593,12 +593,77 @@ def calcular_inundacio(ref_db, ref_valid, post_db, post_valid):
             "valid": float(valid.mean())}
 
 
-def imatge_radar(db, mascara=None):
+# 24.12.2026: l'aigua que veu el radar es compara amb les zones inundables previstes per
+# l'ACA (3r cicle) al Daró de la Bisbal al Ter. Les capes són les del mapa de La TdG
+# ampliada (latdg/tauler, inundacio/). Si no es poden baixar, l'informe surt com sempre.
+URL_TAULER = "https://latdg.github.io/tauler/"
+
+
+def zones_previstes(caixa_utm, costat):
+    """{"dins": zona que cobreix el mapa de l'ACA, "10", "100", "500": zona prevista} a la graella del radar, o None."""
+    try:
+        from PIL import Image
+        from pyproj import Transformer
+        r = requests.get(URL_TAULER + "dades/inundacio.json", timeout=60)
+        r.raise_for_status()
+        meta = r.json()
+        (la0, lo0), (la1, lo1) = meta["limits"]
+        a_merc = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True)
+        x0, y0 = a_merc.transform(lo0, la0)
+        x1, y1 = a_merc.transform(lo1, la1)
+        centres = (np.arange(costat) + 0.5) * INUNDACIO_RESOLUCIO
+        X, Y = np.meshgrid(caixa_utm[0] + centres, caixa_utm[3] - centres)
+        X, Y = Transformer.from_crs("EPSG:32631", "EPSG:3857", always_xy=True).transform(X, Y)
+        res = {}
+        for t in ("10", "100", "500"):
+            r = requests.get(URL_TAULER + meta["imatges"][t], timeout=60)
+            r.raise_for_status()
+            capa = np.array(Image.open(io.BytesIO(r.content)))
+            alt, ample = capa.shape
+            col = np.floor((X - x0) / (x1 - x0) * ample).astype(int)
+            fila = np.floor((y1 - Y) / (y1 - y0) * alt).astype(int)
+            dins = (fila >= 0) & (fila < alt) & (col >= 0) & (col < ample)
+            zona = np.zeros(dins.shape, bool)
+            zona[dins] = capa[fila[dins], col[dins]] > 0
+            res["dins"], res[t] = dins, zona
+        return res
+    except Exception as e:
+        log(" Zones previstes de l'ACA: no s'han pogut llegir:", e)
+        return None
+
+
+def linies_previstes(mascara, zones):
+    """Text que compara l'aigua del radar amb la zona prevista per l'ACA."""
+    ha = lambda m: float(m.sum() * INUNDACIO_RESOLUCIO * INUNDACIO_RESOLUCIO / 10000.0)
+    aigua = mascara & zones["dins"]
+    total = ha(aigua)
+    if total < 1:
+        return []
+    z500 = zones["10"] | zones["100"] | zones["500"]
+    linies = ["", "🗺️ Comparació amb les zones inundables de l'ACA (el Daró de la Bisbal al Ter i part del Baix Ter):",
+              "   • aigua dins de l'àmbit del mapa: " + num(total) + " ha"]
+    for t in ("10", "100", "500"):
+        d = ha(aigua & zones[t])
+        linies.append("   • dins de la zona de %s anys: %s ha (%d %%)" % (t, num(d), round(100 * d / total)))
+    linies.append("   • fora de totes les zones previstes: " + num(ha(aigua & ~z500)) + " ha (cal mirar-ho: "
+                  "poden ser camps regats, tolls o rieres que el mapa no recull)")
+    linies.append("   Que l'aigua sigui dins d'una zona no vol dir que l'avinguda hagi estat d'aquell període de retorn.")
+    return linies
+
+
+def vora_zona(zona):
+    from scipy import ndimage
+    return zona & ~ndimage.binary_erosion(zona)
+
+
+def imatge_radar(db, mascara=None, contorn=None):
     from PIL import Image
     gris = np.clip((db + 25) / 25 * 255, 0, 255).astype(np.uint8)
     img = Image.fromarray(gris, "L").convert("RGB")
     if mascara is not None:
         capa = np.zeros(db.shape + (4,), dtype=np.uint8)
+        if contorn is not None:
+            capa[contorn] = (255, 150, 0, 255)
         capa[mascara] = (0, 120, 255, 200)
         img = Image.alpha_composite(img.convert("RGBA"), Image.fromarray(capa, "RGBA")).convert("RGB")
     if img.width > 1280:
@@ -669,6 +734,10 @@ def processar_inundacio(inc):
         for t in res["taques"]:
             la, lo = lat_lon_de(t["fila"], t["col"], caixa_utm, INUNDACIO_RESOLUCIO)
             linies.append("   • " + num(t["ha"]) + " ha · https://www.google.com/maps?q=%.5f,%.5f" % (la, lo))
+    zones = zones_previstes(caixa_utm, costat)
+    if zones:
+        linies += linies_previstes(res["mascara"], zones)
+    contorn = vora_zona(zones["100"]) if zones else None
     linies += ["",
                "📷 Radar del " + data_text(dia_post) + " comparat amb el del " + data_text(dia_ref) + " (en sec, mateixa òrbita)",
                "📍 Zona analitzada: " + num(2 * radi) + " × " + num(2 * radi) + " km al voltant de la Bisbal",
@@ -678,9 +747,10 @@ def processar_inundacio(inc):
 
     media = [{"type": "photo", "media": "attach://ref", "caption": "Radar en sec · " + data_text(dia_ref)},
              {"type": "photo", "media": "attach://post",
-              "caption": "Radar del " + data_text(dia_post) + " · en blau, l'aigua nova"}]
+              "caption": "Radar del " + data_text(dia_post) + " · en blau, l'aigua nova" +
+              (" · en taronja, la zona inundable de 100 anys segons l'ACA" if zones else "")}]
     tg("sendMediaGroup", {"chat_id": TG_CHAT, "media": json.dumps(media)},
-       {"ref": ("ref.jpg", imatge_radar(ref_db)), "post": ("post.jpg", imatge_radar(post_db, res["mascara"]))})
+       {"ref": ("ref.jpg", imatge_radar(ref_db)), "post": ("post.jpg", imatge_radar(post_db, res["mascara"], contorn))})
     tg("sendMessage", {"chat_id": TG_CHAT, "text": "\n".join(linies), "disable_web_page_preview": "true"})
     return True
 
